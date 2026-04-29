@@ -857,8 +857,22 @@ cc_u16f M68kReadCallbackWithCycle(const void* const user_data, const cc_u32f add
 cc_u16f M68kReadCallback(const void* const user_data, const cc_u32f address, const cc_bool do_high_byte, const cc_bool do_low_byte, const cc_u32f current_cycle, cc_bool* const terminate_early)
 {
 	CPUCallbackUserData* const callback_user_data = (CPUCallbackUserData*)user_data;
+	cc_u16f value;
 
-	return M68kReadCallbackWithCycleWithDMA(user_data, address, do_high_byte, do_low_byte, terminate_early, MakeCycleMegaDrive(callback_user_data->sync.m68k.current_cycle + current_cycle * CLOWNMDEMU_M68K_CLOCK_DIVIDER), cc_false);
+	value = M68kReadCallbackWithCycleWithDMA(user_data, address, do_high_byte, do_low_byte, terminate_early, MakeCycleMegaDrive(callback_user_data->sync.m68k.current_cycle + current_cycle * CLOWNMDEMU_M68K_CLOCK_DIVIDER), cc_false);
+
+	/* Megadrive Studio M4: read watchpoint. The bus passes a word address; report the byte address. */
+	{
+		Clown68000_State* const m68k_state = &callback_user_data->clownmdemu->m68k;
+		if (m68k_state->wp_cb != NULL)
+		{
+			const cc_u8f size = (do_high_byte && do_low_byte) ? 2 : 1;
+			if (m68k_state->wp_cb(m68k_state->wp_userdata, address * 2, size, cc_false, value))
+				m68k_state->halt_request = cc_true;
+		}
+	}
+
+	return value;
 }
 
 void M68kWriteCallbackWithCycle(const void* const user_data, const cc_u32f address_word, const cc_bool do_high_byte, const cc_bool do_low_byte, cc_bool* const terminate_early, const cc_u16f value, const CycleMegaDrive target_cycle)
@@ -1341,6 +1355,17 @@ void M68kWriteCallbackWithCycle(const void* const user_data, const cc_u32f addre
 void M68kWriteCallback(const void* const user_data, const cc_u32f address, const cc_bool do_high_byte, const cc_bool do_low_byte, const cc_u32f current_cycle, cc_bool* const terminate_early, const cc_u16f value)
 {
 	CPUCallbackUserData* const callback_user_data = (CPUCallbackUserData*)user_data;
+
+	/* Megadrive Studio M4: write watchpoint, fired before the actual write. */
+	{
+		Clown68000_State* const m68k_state = &callback_user_data->clownmdemu->m68k;
+		if (m68k_state->wp_cb != NULL)
+		{
+			const cc_u8f size = (do_high_byte && do_low_byte) ? 2 : 1;
+			if (m68k_state->wp_cb(m68k_state->wp_userdata, address * 2, size, cc_true, value))
+				m68k_state->halt_request = cc_true;
+		}
+	}
 
 	M68kWriteCallbackWithCycle(user_data, address, do_high_byte, do_low_byte, terminate_early, value, MakeCycleMegaDrive(callback_user_data->sync.m68k.current_cycle + current_cycle * CLOWNMDEMU_M68K_CLOCK_DIVIDER));
 }
